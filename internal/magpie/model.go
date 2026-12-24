@@ -408,6 +408,7 @@ type State struct {
 	SourceKeys       map[string]string          `json:"source_keys"`
 	PeriodCloses     map[string]PeriodClose     `json:"period_closes"`
 	PeriodReopens    []PeriodReopen             `json:"period_reopens"`
+	Erased           *ErasedRecords             `json:"erased,omitempty"`
 	Root             string                     `json:"root,omitempty"`
 }
 

@@ -267,6 +267,7 @@ func (s *Store) replayNodes(st *State, nodes []Node) (bool, error) {
 		st.Root = node.Hash
 		initialized = initialized || isInitialization
 	}
+	restoreErasedBasis(st)
 	return initialized, nil
 }
 
@@ -283,6 +284,10 @@ func (s *Store) applyNodeWithMetadata(st *State, node Node) (bool, error) {
 	payload, err := s.nodePayload(node)
 	if err != nil {
 		return false, err
+	}
+	if isErasedPayload(payload) {
+		applyErased(st, node)
+		return isStoreInitType(node.Type), nil
 	}
 	if err := json.Unmarshal(payload, &env); err != nil {
 		return false, err
@@ -322,7 +327,7 @@ func (s *Store) applyNodeWithMetadata(st *State, node Node) (bool, error) {
 		if err := json.Unmarshal(env.Data, &ev); err != nil {
 			return false, err
 		}
-		if _, ok := st.Accounts[ev.Account.ID]; !ok {
+		if _, ok := st.Accounts[ev.Account.ID]; !ok && !st.wasErased(TypeLedgerAccount, ev.Account.ID) {
 			return false, appErr(ErrValidation, "account.update references unknown account %s", ev.Account.ID)
 		}
 		st.Accounts[ev.Account.ID] = ev.Account
@@ -372,7 +377,7 @@ func (s *Store) applyNodeWithMetadata(st *State, node Node) (bool, error) {
 		if err := json.Unmarshal(env.Data, &ev); err != nil {
 			return false, err
 		}
-		if _, exists := st.PeriodCloses[ev.Reopen.CloseID]; !exists {
+		if _, exists := st.PeriodCloses[ev.Reopen.CloseID]; !exists && !st.wasErased(TypePeriodClose, ev.Reopen.CloseID) {
 			return false, appErr(ErrValidation, "period reopen references unknown close %s", ev.Reopen.CloseID)
 		}
 		for _, existing := range st.PeriodReopens {
@@ -399,7 +404,7 @@ func (s *Store) applyNodeWithMetadata(st *State, node Node) (bool, error) {
 		if err := json.Unmarshal(env.Data, &ev); err != nil {
 			return false, err
 		}
-		if _, ok := st.Invoices[ev.Invoice.ID]; !ok {
+		if _, ok := st.Invoices[ev.Invoice.ID]; !ok && !st.wasErased(TypeInvoice, ev.Invoice.ID) {
 			return false, appErr(ErrValidation, "invoice.update references unknown invoice %s", ev.Invoice.ID)
 		}
 		st.Invoices[ev.Invoice.ID] = ev.Invoice
@@ -417,7 +422,7 @@ func (s *Store) applyNodeWithMetadata(st *State, node Node) (bool, error) {
 		if err := json.Unmarshal(env.Data, &ev); err != nil {
 			return false, err
 		}
-		if _, ok := st.Payouts[ev.Payout.ID]; !ok {
+		if _, ok := st.Payouts[ev.Payout.ID]; !ok && !st.wasErased(TypePayout, ev.Payout.ID) {
 			return false, appErr(ErrValidation, "payout.update references unknown payout %s", ev.Payout.ID)
 		}
 		st.Payouts[ev.Payout.ID] = ev.Payout
@@ -435,7 +440,7 @@ func (s *Store) applyNodeWithMetadata(st *State, node Node) (bool, error) {
 		if err := json.Unmarshal(env.Data, &ev); err != nil {
 			return false, err
 		}
-		if _, ok := st.BankStatements[ev.Statement.ID]; !ok {
+		if _, ok := st.BankStatements[ev.Statement.ID]; !ok && !st.wasErased(TypeBankStatement, ev.Statement.ID) {
 			return false, appErr(ErrValidation, "bank.statement.update references unknown statement %s", ev.Statement.ID)
 		}
 		st.BankStatements[ev.Statement.ID] = ev.Statement
@@ -453,7 +458,7 @@ func (s *Store) applyNodeWithMetadata(st *State, node Node) (bool, error) {
 		if err := json.Unmarshal(env.Data, &ev); err != nil {
 			return false, err
 		}
-		if _, ok := st.BankTransactions[ev.Transaction.ID]; !ok {
+		if _, ok := st.BankTransactions[ev.Transaction.ID]; !ok && !st.wasErased(TypeBankTransaction, ev.Transaction.ID) {
 			return false, appErr(ErrValidation, "bank.transaction.update references unknown transaction %s", ev.Transaction.ID)
 		}
 		st.BankTransactions[ev.Transaction.ID] = ev.Transaction
@@ -462,14 +467,15 @@ func (s *Store) applyNodeWithMetadata(st *State, node Node) (bool, error) {
 		if err := json.Unmarshal(env.Data, &ev); err != nil {
 			return false, err
 		}
-		if _, ok := st.BankTransactions[ev.From.ID]; !ok {
-			return false, appErr(ErrValidation, "bank.transfer.pair references unknown transaction %s", ev.From.ID)
+		for _, transaction := range []BankTransaction{ev.From, ev.To} {
+			if _, ok := st.BankTransactions[transaction.ID]; !ok {
+				if st.wasErased(TypeBankTransaction, transaction.ID) {
+					continue // This event's copy must not bring it back.
+				}
+				return false, appErr(ErrValidation, "bank.transfer.pair references unknown transaction %s", transaction.ID)
+			}
+			st.BankTransactions[transaction.ID] = transaction
 		}
-		if _, ok := st.BankTransactions[ev.To.ID]; !ok {
-			return false, appErr(ErrValidation, "bank.transfer.pair references unknown transaction %s", ev.To.ID)
-		}
-		st.BankTransactions[ev.From.ID] = ev.From
-		st.BankTransactions[ev.To.ID] = ev.To
 	case "settings.update":
 		var ev settingsUpdatePayload
 		if err := json.Unmarshal(env.Data, &ev); err != nil {

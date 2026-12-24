@@ -39,6 +39,7 @@ type remoteEventPayload struct {
 	EventID string          `json:"event_id"`
 	Hash    string          `json:"hash"`
 	Payload json.RawMessage `json:"payload"`
+	Erased  bool            `json:"erased,omitempty"`
 }
 
 type remotePayloadBatch struct {
@@ -248,6 +249,9 @@ func (b *remoteStorageBackend) hydrateMagpiePayloads(nodes []jaybase.Node, root 
 		}
 		if len(payload.Payload) == 0 {
 			return appErr(ErrValidation, "Jaybase selected event %s did not include its decrypted payload", eventIDs[i])
+		}
+		if isErasedPayload(payload.Payload) != payload.Erased {
+			return appErr(ErrIntegrity, "Jaybase selected event %s has a payload that does not match its erased mark", eventIDs[i])
 		}
 		nodes[indexes[i]].Payload = append(json.RawMessage(nil), payload.Payload...)
 	}

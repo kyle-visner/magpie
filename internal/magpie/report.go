@@ -19,6 +19,9 @@ type ReportProvenance struct {
 	From            string          `json:"from,omitempty"`
 	Through         string          `json:"through,omitempty"`
 	AsOf            string          `json:"as_of,omitempty"`
+	// ErasedJournals counts journal events that were permanently erased. Their
+	// amounts are not in the report.
+	ErasedJournals int `json:"erased_journal_events,omitempty"`
 }
 
 type AccountBalance struct {
@@ -246,6 +249,9 @@ func generalLedger(st State, from, through string) (GeneralLedgerReport, error) 
 		return GeneralLedgerReport{}, err
 	}
 	report := GeneralLedgerReport{Provenance: provenance(st, "general_ledger", from, through, ""), Lines: []GeneralLedgerLine{}}
+	if err := checkErasedAccounts(st, through); err != nil {
+		return GeneralLedgerReport{}, err
+	}
 	entries := sortedJournals(st)
 	for _, account := range sortedAccounts(st) {
 		var running int64
@@ -281,6 +287,9 @@ func generalLedger(st State, from, through string) (GeneralLedgerReport, error) 
 type rawBalance struct{ debit, credit int64 }
 
 func accountBalances(st State, from, through string) (map[string]rawBalance, error) {
+	if err := checkErasedAccounts(st, through); err != nil {
+		return nil, err
+	}
 	out := map[string]rawBalance{}
 	for _, entry := range st.JournalEntries {
 		if (from != "" && entry.Date < from) || entry.Date > through {
@@ -354,7 +363,7 @@ func sortedJournals(st State) []JournalEntry {
 }
 
 func provenance(st State, report, from, through, asOf string) ReportProvenance {
-	return ReportProvenance{Root: st.Root, AccountingBasis: st.effectiveSettings().AccountingBasis, Report: report, From: from, Through: through, AsOf: asOf}
+	return ReportProvenance{Root: st.Root, AccountingBasis: st.effectiveSettings().AccountingBasis, Report: report, From: from, Through: through, AsOf: asOf, ErasedJournals: st.erasedCount(TypeLedgerJournal)}
 }
 
 func validDate(name, value string) error {

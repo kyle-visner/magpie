@@ -193,6 +193,10 @@ command list; use this guide and the README for command-specific contracts.
 - Corrections preserve history. Reverse an invoice payment with
   `invoice reverse-payment`; do not attempt to edit or delete the original
   payment or journal.
+- Permanent erasure happens in Stellar Jay, not in Magpie, and is for personal
+  data, never for corrections. Erased records leave the book; `state` lists them
+  under `erased`, and reports show `erased_journal_events` when journal amounts
+  are gone. Tell the user when a report has that field.
 - Import institution-specific statement data only after normalizing it to the
   provider-neutral bank JSON contracts. Do not put PII in bank external-ref
   metadata; use opaque source-document IDs and SHA-256 content hashes.
