@@ -29,6 +29,7 @@ type hostedJaybaseStub struct {
 	advanceReplay bool
 	payloadReads  [][]string
 	compatReads   int
+	erased        map[string]bool
 }
 
 func newHostedJaybaseStub() *hostedJaybaseStub {
@@ -231,7 +232,7 @@ func (s *hostedJaybaseStub) payloadsResponse(w http.ResponseWriter, r *http.Requ
 		found := false
 		for _, event := range s.events[:rootIndex+1] {
 			if event.Hash == eventID {
-				payloads = append(payloads, remoteEventPayload{EventID: eventID, Hash: eventID, Payload: event.Payload})
+				payloads = append(payloads, remoteEventPayload{EventID: eventID, Hash: eventID, Payload: event.Payload, Erased: s.erased[eventID]})
 				found = true
 				break
 			}
@@ -699,5 +700,36 @@ func TestRemoteStoreRetriesInternalErrors(t *testing.T) {
 	}
 	if calls.Load() != 3 {
 		t.Fatalf("expected two bounded retries, got %d requests", calls.Load())
+	}
+}
+
+func TestRemoteReplayRequiresTheErasedMarkOnANullPayload(t *testing.T) {
+	stub := newHostedJaybaseStub()
+	server := httptest.NewServer(stub)
+	defer server.Close()
+	store, err := openRemoteStore(server.URL, "writer-token", server.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := Context{Actor: "owner"}
+	if _, err := store.WriteInitialRoot(owner); err != nil {
+		t.Fatal(err)
+	}
+	customer, hash, err := store.UpsertCustomer(owner, Customer{Name: "Erased"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stub.events[len(stub.events)-1].Payload = json.RawMessage("null")
+	var app *AppError
+	if _, err := store.LoadState(); !errors.As(err, &app) || app.Code != ErrIntegrity {
+		t.Fatalf("a null payload without the erased mark: %v", err)
+	}
+	stub.erased = map[string]bool{hash: true}
+	state, err := store.LoadState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, exists := state.Customers[customer.ID]; exists || !state.wasErased(TypeCustomer, customer.ID) {
+		t.Fatalf("erased customer in state: %#v", state)
 	}
 }

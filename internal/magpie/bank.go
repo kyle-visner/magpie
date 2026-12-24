@@ -413,8 +413,11 @@ func (s *Store) PairBankTransfer(ctx Context, firstID, secondID string) ([]BankT
 	}
 	firstStatement := st.BankStatements[first.StatementID]
 	secondStatement := st.BankStatements[second.StatementID]
-	if first.Date < firstStatement.PeriodStart || first.Date > firstStatement.PeriodEnd ||
-		second.Date < secondStatement.PeriodStart || second.Date > secondStatement.PeriodEnd {
+	outside := func(date string, statement BankStatement) bool {
+		// A transaction that outlived its erased statement has no period to check.
+		return statement.ID != "" && (date < statement.PeriodStart || date > statement.PeriodEnd)
+	}
+	if outside(first.Date, firstStatement) || outside(second.Date, secondStatement) {
 		return nil, "", appErr(ErrValidation, "transfer transactions must fall within their own statement periods")
 	}
 	firstAccount := st.Accounts[first.AccountID]
@@ -459,8 +462,7 @@ func (s *Store) PairBankTransfer(ctx Context, firstID, secondID string) ([]BankT
 	metadata := map[string]string{"from_transaction_id": from.ID, "to_transaction_id": to.ID}
 	root := st.Root
 	journalIDs := make([]string, 0, 2)
-	sharedPostingDate := postingDate >= firstStatement.PeriodStart && postingDate <= firstStatement.PeriodEnd &&
-		postingDate >= secondStatement.PeriodStart && postingDate <= secondStatement.PeriodEnd
+	sharedPostingDate := !outside(postingDate, firstStatement) && !outside(postingDate, secondStatement)
 	if sharedPostingDate {
 		entry, newRoot, err := s.createWorkflowJournalEntry(ctx, workflowJournalRequest{
 			Date: postingDate, Memo: "Bank transfer " + from.ID + " to " + to.ID,
@@ -1099,7 +1101,7 @@ func bankTransactionForWrite(st State, transactionID string) (BankTransaction, e
 		return BankTransaction{}, appErr(ErrNotFound, "bank transaction %s not found", transactionID)
 	}
 	statement, ok := st.BankStatements[transaction.StatementID]
-	if !ok {
+	if !ok && !st.wasErased(TypeBankStatement, transaction.StatementID) {
 		return BankTransaction{}, appErr(ErrValidation, "bank transaction references unknown statement %s", transaction.StatementID)
 	}
 	if statement.Status == ReconciliationCompleted {

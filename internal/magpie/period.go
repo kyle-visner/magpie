@@ -238,6 +238,9 @@ func bankCloseBlockers(st State, through string) []CloseBlocker {
 		}
 		for _, journalID := range transaction.ActiveJournalEntryIDs {
 			entry, ok := st.JournalEntries[journalID]
+			if !ok && st.wasErased(TypeLedgerJournal, journalID) {
+				continue
+			}
 			if !ok || !bankJournalBelongsToTransaction(entry, transaction) {
 				blockers = append(blockers, CloseBlocker{Code: "missing_linked_journal", EntityID: transaction.ID, Message: fmt.Sprintf("bank transaction %s active journal %s is missing or unrelated", transaction.ID, journalID)})
 				continue
@@ -323,7 +326,11 @@ func payoutCloseBlockers(st State, through string) []CloseBlocker {
 
 func linkedJournalExists(st State, journalID, documentType, documentID string) bool {
 	entry, ok := st.JournalEntries[journalID]
-	return ok && entry.SourceDocumentType == documentType && entry.SourceDocumentID == documentID
+	if !ok {
+		// Nothing can bring an erased journal back, so it does not block a close.
+		return st.wasErased(TypeLedgerJournal, journalID)
+	}
+	return entry.SourceDocumentType == documentType && entry.SourceDocumentID == documentID
 }
 
 func (s *Store) CompletePeriodClose(ctx Context, through string) (PeriodClose, error) {
@@ -358,6 +365,10 @@ func (s *Store) CompletePeriodClose(ctx Context, through string) (PeriodClose, e
 		return PeriodClose{}, appErr(ErrValidation, "period close has %d blocker(s); run close preview", len(preview.Blockers))
 	}
 	revision, previousID, correctionReason := nextCloseRevision(st, through)
+	revision, err = s.skipErasedCloseRevisions(st, through, revision)
+	if err != nil {
+		return PeriodClose{}, err
+	}
 	closeID := makeID("close", through, fmt.Sprintf("%d", revision), st.Root)
 	packageID := makeID("close-package", closeID)
 	originalPackageID, previousPackageID := packageLineage(st, through, packageID)
@@ -479,6 +490,9 @@ func (s *Store) buildClosePackage(close PeriodClose) (ClosePackage, error) {
 		return ClosePackage{}, err
 	}
 	if err := verifyReportHashes(files, close.Manifest.ReportSHA256); err != nil {
+		if st.erasedCount(TypeLedgerJournal)+st.erasedCount(TypeLedgerAccount) > 0 {
+			return ClosePackage{}, appErr(ErrIntegrity, "close package %s cannot be reproduced because ledger records in it were permanently erased", close.ID)
+		}
 		return ClosePackage{}, err
 	}
 	manifest, err := json.MarshalIndent(close, "", "  ")
@@ -736,6 +750,25 @@ func (s *Store) ensureCloseNamedRef(name, root string) error {
 		return writeErr
 	}
 	return nil
+}
+
+// skipErasedCloseRevisions moves past the named refs of closes whose events were
+// erased. Those refs still exist and must keep pointing where they do.
+func (s *Store) skipErasedCloseRevisions(st State, through string, revision int) (int, error) {
+	if st.erasedCount(TypePeriodClose) == 0 {
+		return revision, nil
+	}
+	for ; ; revision++ {
+		_, err := s.db.NamedRef(periodCloseRefName(through, revision))
+		if err == nil {
+			continue
+		}
+		var dbErr *jaybase.AppError
+		if errors.As(err, &dbErr) && dbErr.Code == jaybase.ErrNotFound {
+			return revision, nil
+		}
+		return 0, storageError(err)
+	}
 }
 
 func nextCloseRevision(st State, through string) (int, string, string) {

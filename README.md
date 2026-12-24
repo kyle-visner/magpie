@@ -15,7 +15,7 @@ API checks RBAC and accounting invariants before appending an encrypted, immutab
 [Jaybase](https://github.com/kyle-visner/jaybase). The CLI and MCP are two
 interfaces over that API.
 
-Requires Go 1.26.6 or later. Earlier Go releases include known standard-library
+Requires Go 1.26.12 or later. Earlier Go releases include known standard-library
 vulnerabilities and must not be used to build release binaries:
 
 ```sh
@@ -100,7 +100,7 @@ AGPL-3.0-or-later. See `LICENSE`.
 
 ## Build and verify
 
-Use Go 1.26.6 or later. From the repository root:
+Use Go 1.26.12 or later. From the repository root:
 
 ```sh
 go mod verify
@@ -1001,6 +1001,31 @@ Read immutable audit nodes:
 ```
 
 Both `state` and `audit` require `audit:read`.
+
+## Permanently Erased Records
+
+Stellar Jay can permanently erase the contents of events. Only a credential with
+its `eraser` role can do that; Magpie has no erase command. A book with erased
+events opens and works normally:
+
+- An erased record leaves the book. An older version of it never becomes current
+  again, and a later surviving version restores the record.
+- `state` lists what was erased under `erased`: a count and the entity IDs per
+  event type.
+- Invoices keep the ID of an erased customer and can still be posted and paid.
+- Reports carry `erased_journal_events` in their provenance when journals were
+  erased. Those amounts are not in the totals. A sealed close package that held
+  them can no longer be reproduced, and says so.
+- When journals post to an erased account, reports stop with an error that names
+  it. To recover, reopen the account's entity in Stellar Jay and create the
+  account again with its original name and type; it gets the same ID.
+- Erasing a period close event lifts that close. Close the period again to
+  protect it; the new close gets the next revision.
+
+To correct the books, post a reversing entry. Erase only what must not exist at
+all, such as personal data. A bank transaction is also copied into the event of
+any transfer that pairs it, whose entity ID is `FIRST_ID:SECOND_ID`. Erase that
+event too to remove the data itself; both transactions then leave the book.
 
 ## Period close and reports
 
